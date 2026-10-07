@@ -1,10 +1,13 @@
 """
 Stateless anomaly detector for Cloud Functions (Gen 2, HTTP trigger).
 
-Every invocation reads per-minute stats from BigQuery, compares the latest
-complete minute against the preceding baseline, and (if anomalous and not
-recently alerted) writes an incident + emits a structured ERROR log line
-that a log-based metric turns into an email alert.
+Every invocation reads per-minute stats from BigQuery, compares the most recent
+complete minutes against the preceding baseline, and (if anomalous for
+CONFIRM_MINUTES in a row and not recently alerted) writes an incident + emits a
+structured ERROR log line that a log-based metric turns into an email alert.
+
+Requiring consecutive anomalous minutes filters out one-minute random spikes
+(the sample app injects them) without needing in-memory state.
 
 Test without side effects:  <function-url>?dry_run=1
 """
@@ -12,6 +15,7 @@ Test without side effects:  <function-url>?dry_run=1
 import json
 import os
 import statistics
+from datetime import timedelta
 
 import functions_framework
 from google.cloud import bigquery
@@ -27,9 +31,13 @@ INCIDENTS_TABLE = f"{PROJECT_ID}.{DATASET_ID}.incidents"
 BASELINE_MINUTES = int(os.environ.get("BASELINE_MINUTES", "30"))
 MIN_BASELINE_BUCKETS = int(os.environ.get("MIN_BASELINE_BUCKETS", "10"))
 MIN_LOGS_PER_BUCKET = int(os.environ.get("MIN_LOGS_PER_BUCKET", "5"))
-Z_THRESHOLD = float(os.environ.get("Z_THRESHOLD", "3.0"))
+CONFIRM_MINUTES = int(os.environ.get("CONFIRM_MINUTES", "2"))
+Z_THRESHOLD_LATENCY = float(os.environ.get("Z_THRESHOLD_LATENCY", "2.5"))
+Z_THRESHOLD_ERROR = float(os.environ.get("Z_THRESHOLD_ERROR", "3.0"))
 COOLDOWN_MINUTES = int(os.environ.get("COOLDOWN_MINUTES", "5"))
 
+# Floors stop a near-zero-variance baseline from making z explode
+# (or, worse, from silently disabling detection when stdev == 0).
 LATENCY_SD_FLOOR_FRAC = 0.05   # 5% of baseline mean, at least 1 ms
 ERROR_RATE_SD_FLOOR = 0.01     # 1 percentage point
 
@@ -44,7 +52,7 @@ def bq():
 
 
 def fetch_buckets():
-    """Last BASELINE_MINUTES+1 complete minutes, oldest first."""
+    """Last BASELINE_MINUTES + CONFIRM_MINUTES complete minutes, oldest first."""
     sql = f"""
     SELECT
       TIMESTAMP_TRUNC(timestamp, MINUTE) AS bucket,
@@ -60,7 +68,7 @@ def fetch_buckets():
     """
     cfg = bigquery.QueryJobConfig(
         query_parameters=[
-            bigquery.ScalarQueryParameter("mins", "INT64", BASELINE_MINUTES + 1)
+            bigquery.ScalarQueryParameter("mins", "INT64", BASELINE_MINUTES + CONFIRM_MINUTES)
         ]
     )
     return [dict(r) for r in bq().query(sql, job_config=cfg).result()]
@@ -74,21 +82,20 @@ def latest_complete_minute():
     return row["t"]
 
 
-def z_check(current, history, sd_floor):
-    """Returns (baseline_mean, z_score). Upper outliers already in the
+def baseline_stats(history, sd_floor, z_threshold):
+    """Returns (mean, sd) of the baseline. Upper outliers already in the
     baseline are trimmed once so a past incident doesn't inflate the threshold."""
     hist = list(history)
     mean = statistics.mean(hist)
     sd = statistics.stdev(hist) if len(hist) > 1 else 0.0
 
-    kept = [v for v in hist if v <= mean + Z_THRESHOLD * max(sd, sd_floor(mean))]
+    kept = [v for v in hist if v <= mean + z_threshold * max(sd, sd_floor(mean))]
     if 3 <= len(kept) < len(hist):
         hist = kept
         mean = statistics.mean(hist)
         sd = statistics.stdev(hist)
 
-    sd = max(sd, sd_floor(mean))
-    return mean, (current - mean) / sd
+    return mean, max(sd, sd_floor(mean))
 
 
 def recently_alerted(anomaly_type):
@@ -141,26 +148,32 @@ def run_detection(request):
     buckets = fetch_buckets()
     expected = latest_complete_minute()
 
-    if not buckets or buckets[-1]["bucket"] != expected or buckets[-1]["n"] < MIN_LOGS_PER_BUCKET:
-        return {"status": "skipped", "reason": "no/low traffic in latest complete minute"}, 200
+    # The last CONFIRM_MINUTES minutes must all exist, be consecutive, and have
+    # enough traffic; otherwise there is nothing trustworthy to evaluate.
+    recent = buckets[-CONFIRM_MINUTES:]
+    wanted = [expected - timedelta(minutes=i) for i in range(CONFIRM_MINUTES - 1, -1, -1)]
+    if (len(recent) < CONFIRM_MINUTES
+            or [b["bucket"] for b in recent] != wanted
+            or any(b["n"] < MIN_LOGS_PER_BUCKET for b in recent)):
+        return {"status": "skipped",
+                "reason": f"need {CONFIRM_MINUTES} consecutive recent minutes with >= {MIN_LOGS_PER_BUCKET} logs"}, 200
 
-    current = buckets[-1]
-    baseline = [b for b in buckets[:-1] if b["n"] >= MIN_LOGS_PER_BUCKET]
+    baseline = [b for b in buckets[:-CONFIRM_MINUTES] if b["n"] >= MIN_LOGS_PER_BUCKET]
     if len(baseline) < MIN_BASELINE_BUCKETS:
         return {"status": "skipped",
                 "reason": f"baseline too small ({len(baseline)}/{MIN_BASELINE_BUCKETS} usable minutes)"}, 200
 
     checks = {
-        "latency": (float(current["avg_latency"]), [float(b["avg_latency"]) for b in baseline],
-                    lambda m: max(m * LATENCY_SD_FLOOR_FRAC, 1.0)),
-        "error_rate": (float(current["error_rate"]), [float(b["error_rate"]) for b in baseline],
-                       lambda m: ERROR_RATE_SD_FLOOR),
+        "latency": ("avg_latency", Z_THRESHOLD_LATENCY, lambda m: max(m * LATENCY_SD_FLOOR_FRAC, 1.0)),
+        "error_rate": ("error_rate", Z_THRESHOLD_ERROR, lambda m: ERROR_RATE_SD_FLOOR),
     }
 
     results = {}
-    for name, (cur, hist, floor) in checks.items():
-        mean, z = z_check(cur, hist, floor)
-        is_anomaly = z > Z_THRESHOLD
+    for name, (col, threshold, floor) in checks.items():
+        mean, sd = baseline_stats([float(b[col]) for b in baseline], floor, threshold)
+        values = [float(b[col]) for b in recent]
+        zs = [(v - mean) / sd for v in values]
+        is_anomaly = all(z > threshold for z in zs)  # every recent minute must exceed
         action = "none"
         if is_anomaly:
             if dry_run:
@@ -168,11 +181,14 @@ def run_detection(request):
             elif recently_alerted(name):
                 action = "suppressed (cooldown)"
             else:
-                raise_incident(name, cur, mean, z)
+                raise_incident(name, values[-1], mean, zs[-1])
                 action = "alerted"
-        results[name] = {"current": round(cur, 4), "baseline_mean": round(mean, 4),
-                         "z": round(z, 2), "anomaly": is_anomaly, "action": action}
+        results[name] = {"recent_values": [round(v, 4) for v in values],
+                         "baseline_mean": round(mean, 4),
+                         "z_per_minute": [round(z, 2) for z in zs],
+                         "threshold": threshold,
+                         "anomaly": is_anomaly, "action": action}
 
     return {"status": "ok", "minute": expected.isoformat(),
-            "logs_in_minute": current["n"], "baseline_minutes": len(baseline),
+            "confirm_minutes": CONFIRM_MINUTES, "baseline_minutes": len(baseline),
             "results": results}, 200
