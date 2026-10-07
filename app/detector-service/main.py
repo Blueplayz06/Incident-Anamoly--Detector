@@ -83,19 +83,13 @@ def latest_complete_minute():
 
 
 def baseline_stats(history, sd_floor, z_threshold):
-    """Returns (mean, sd) of the baseline. Upper outliers already in the
-    baseline are trimmed once so a past incident doesn't inflate the threshold."""
+    """Returns (median, robust sd) of the baseline. Median/MAD instead of mean/stdev,
+    so an earlier incident inside the 30-minute window (even several minutes of it)
+    does not inflate the threshold and hide the next one."""
     hist = list(history)
-    mean = statistics.mean(hist)
-    sd = statistics.stdev(hist) if len(hist) > 1 else 0.0
-
-    kept = [v for v in hist if v <= mean + z_threshold * max(sd, sd_floor(mean))]
-    if 3 <= len(kept) < len(hist):
-        hist = kept
-        mean = statistics.mean(hist)
-        sd = statistics.stdev(hist)
-
-    return mean, max(sd, sd_floor(mean))
+    med = statistics.median(hist)
+    mad = statistics.median([abs(v - med) for v in hist])
+    return med, max(1.4826 * mad, sd_floor(med))
 
 
 def recently_alerted(anomaly_type):
@@ -184,7 +178,7 @@ def run_detection(request):
                 raise_incident(name, values[-1], mean, zs[-1])
                 action = "alerted"
         results[name] = {"recent_values": [round(v, 4) for v in values],
-                         "baseline_mean": round(mean, 4),
+                         "baseline_median": round(mean, 4),
                          "z_per_minute": [round(z, 2) for z in zs],
                          "threshold": threshold,
                          "anomaly": is_anomaly, "action": action}
