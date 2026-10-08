@@ -33,8 +33,6 @@ Cloud Scheduler (1 min) -> anomaly-detector -> incidents table -+-> Streamlit da
 
 ![Architecture diagram](docs/architecture-diagram.svg)
 
-> Note: the diagram predates the move from a Cloud Logging sink to direct
-> publishing and to the BigQuery-based detector; the flow above is current.
 
 ## How detection works
 
