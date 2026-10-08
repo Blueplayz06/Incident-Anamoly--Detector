@@ -1,187 +1,185 @@
 # Incident/Log Anomaly Detector
 
 A GCP-based automated incident and log anomaly detection system, built as a
-2-person internship project. Ingests application logs from a sample
-e-commerce app, detects anomalies (error spikes, latency spikes) using
-statistical methods, and auto-generates incident summaries with alerts.
+2-person internship project. It ingests application logs from a sample
+e-commerce app, detects error-rate and latency spikes with a robust statistical
+check, records incidents in BigQuery, emails an alert, and shows everything on a
+dashboard.
 
-## What it does
+## How it works
 
-1. A sample e-commerce app generates logs (normal traffic + injectable
-   error/latency spikes)
-2. Logs are exported via a Cloud Logging sink into Pub/Sub
-3. A Cloud Function parses and validates each log, writing valid entries to
-   BigQuery (malformed entries go to a dead-letter table)
-4. Statistical anomaly detection (z-score / moving average) runs against
-   the log stream, with alert deduplication so an ongoing incident doesn't
-   re-alert every window
-5. When an anomaly is detected, a summary is generated and the incident is
-   recorded in BigQuery
-6. An email alert is sent and the incident appears on a dashboard
-
-## Architecture
+1. A sample e-commerce app (FastAPI on Cloud Run) publishes one structured log
+   per request directly to Pub/Sub, with injectable error/latency bursts for demos.
+2. A Cloud Function (`ingest-log`, triggered by Eventarc) validates each message
+   against [`docs/schema.md`](docs/schema.md) and writes it to BigQuery
+   (`app_logs`); malformed messages go to `app_logs_dead_letter`.
+3. Cloud Scheduler calls the detector (`anomaly-detector`, a Gen 2 HTTP Cloud
+   Function) every minute. It reads per-minute stats from BigQuery and flags
+   anomalies (see below).
+4. A confirmed anomaly is written to the `incidents` table with a rule-based
+   summary, and the function emits a structured `ANOMALY_DETECTED` log line.
+5. A log-based metric counts those lines; a Cloud Monitoring alert policy emails
+   the notification channel.
+6. A Streamlit dashboard reads `app_logs` and `incidents` and overlays incidents
+   on the charts.
 
 ```
-Sample App → Cloud Logging → Pub/Sub → Cloud Function (parse/validate)
-    → BigQuery → Anomaly Detection → Incident Summary → Alert → Dashboard
+Sample app (Cloud Run) -> Pub/Sub -> ingest-log (Eventarc) -> BigQuery
+                                                                |
+Cloud Scheduler (1 min) -> anomaly-detector -> incidents table -+-> Streamlit dashboard
+                                |
+                       ANOMALY_DETECTED log -> log-based metric -> alert policy -> email
 ```
-
-See [`docs/adr.md`](docs/adr.md) for the reasoning behind key architecture
-decisions (Pub/Sub + Cloud Functions over GKE + Kafka; deferred
-per-component service accounts).
 
 ![Architecture diagram](docs/architecture-diagram.svg)
 
-## Team
+> Note: the diagram predates the move from a Cloud Logging sink to direct
+> publishing and to the BigQuery-based detector; the flow above is current.
 
-- **Person A (Infra & Pipeline):** GCP setup, Cloud Logging sink, Pub/Sub,
-  ingestion Cloud Function, BigQuery, Cloud Monitoring/alerting, Terraform,
-  CI/CD, notification delivery
-- **Person B (App, Logic & Presentation):** Sample log-generating app,
-  anomaly detection logic, incident summaries, dashboard
+## How detection works
+
+`app/detector-service/main.py` is stateless, so it runs cleanly under Scheduler:
+
+- **Buckets:** logs are grouped into 1-minute buckets (average latency, error rate).
+- **Baseline:** the previous 30 minutes, summarised by **median and MAD**
+  (median absolute deviation) rather than mean and standard deviation, so an
+  earlier incident inside the window does not inflate the threshold and hide the
+  next one. A standard-deviation floor keeps near-constant baselines (for example
+  0% errors) from disabling detection.
+- **Trigger:** the last **2 consecutive complete minutes** must both exceed the
+  threshold (latency z > 2.5, error rate z > 3.0). This filters one-minute
+  random spikes without keeping state between runs.
+- **Guards:** a minute needs at least 5 logs, and the baseline at least 10 usable
+  minutes, otherwise the run is skipped.
+- **De-duplication:** the cooldown (5 minutes per anomaly type) is read from the
+  `incidents` table instead of memory.
+- **Tuning:** `BASELINE_MINUTES`, `MIN_BASELINE_BUCKETS`, `MIN_LOGS_PER_BUCKET`,
+  `CONFIRM_MINUTES`, `Z_THRESHOLD_LATENCY`, `Z_THRESHOLD_ERROR`,
+  `COOLDOWN_MINUTES` are environment variables on the function.
+- **Dry run:** `GET <function-url>?dry_run=1` (with an identity token) returns the
+  computed z-scores per minute and writes nothing.
+
+`app/detection/anomaly_detector.py` is the original in-memory prototype that pulls
+from a Pub/Sub emulator. It is kept for local development only and is not used in
+production (it would compete with the ingestion function for messages and loses
+its state between runs). See ADR 003 in [`docs/adr.md`](docs/adr.md).
 
 ## Repo structure
 
 ```
-├── .github/workflows/     — CI (Python tests + Terraform validation on every PR)
-├── app/
-│   ├── sample-app/         — sample e-commerce app + traffic generator
-│   ├── detection/           — ingestion Cloud Function, anomaly detector,
-│   │                          incident summary generation, notifications
-│   └── dashboard/            — dashboard (Looker Studio config / assets)
-├── docs/
-│   ├── schema.md             — locked log schema, the contract between app and pipeline
-│   ├── adr.md                 — architecture decision records
-│   ├── dashboard-setup.md      — Looker Studio setup spec
-│   └── architecture-diagram.svg
-├── infra/
-│   └── terraform/              — infrastructure as code (Pub/Sub, BigQuery, Monitoring, etc.)
-├── docker-compose.yml          — local dev setup (Pub/Sub emulator)
-└── local-dev-README.md         — how to run the local dev environment
+.github/workflows/    CI (Python tests + Terraform fmt/validate on every PR)
+app/
+  sample-app/         FastAPI sample app + traffic generator
+  detection/          ingestion Cloud Function, shared modules (incident store,
+                      rule-based summaries), local-only prototype detector
+  detector-service/   deployed detector (main.py, deploy.sh, requirements.txt)
+  dashboard/          Streamlit dashboard (app.py, Dockerfile)
+docs/                 schema, ADRs, demo runbook, architecture diagram
+infra/terraform/      infrastructure as code
 ```
-
-## Local development
-
-See [`local-dev-README.md`](local-dev-README.md) for running against a
-local Pub/Sub emulator instead of real GCP — no cost, no cloud credentials
-needed for basic testing.
-
-Quick start (four terminals):
-
-```bash
-# 1. Start the emulator
-docker compose up -d pubsub-emulator
-
-# 2. Sample app (app/sample-app)
-export PUBSUB_EMULATOR_HOST=localhost:8085
-export GOOGLE_CLOUD_PROJECT=local-dev-project
-python3 -m uvicorn main:app --reload --port 8000
-
-# 3. Traffic generator (app/sample-app)
-python3 traffic_generator.py
-
-# 4. Anomaly detector (app/detection)
-python3 anomaly_detector.py
-```
-
-Trigger a demo anomaly:
-
-```bash
-curl -X POST http://localhost:8000/admin/trigger-error-burst
-curl -X POST http://localhost:8000/admin/stop-error-burst
-```
-
-This full chain — traffic → detection → incident summary → alert attempt
-→ incident recorded — has been run and verified locally end-to-end.
-
-## Log schema
-
-All log entries follow the schema defined in
-[`docs/schema.md`](docs/schema.md). This is the contract between the
-sample app and the ingestion pipeline — any change to it needs to be
-agreed by both team members before code is updated.
 
 ## Infrastructure
 
-All GCP infrastructure is managed via Terraform in `infra/terraform/`.
-Resources are pinned to `us-west1` due to an org-level resource-location
-policy on the GCP project — see `infra/terraform/variables.tf` for details.
+**Terraform (`infra/terraform/`)**: BigQuery dataset and tables, Pub/Sub topics,
+subscriptions and dead-letter queue, log-based metrics, the email notification
+channel, and the anomaly alert policy (`anomaly_alerting.tf`). State is in a GCS
+bucket. Resources are pinned to `us-west1` by an org-level location policy.
 
-**Applied and live on GCP:** BigQuery dataset and tables (`app_logs`,
-`incidents`, `app_logs_dead_letter`), Pub/Sub topic/subscription/DLQ,
-Cloud Logging sink, log-based error metric, email notification channel.
+**Deployed with `gcloud` (not yet in Terraform):** the sample app (Cloud Run),
+the `ingest-log` and `anomaly-detector` functions, and the Cloud Scheduler job
+(`app/detector-service/deploy.sh`). This is a known gap, listed under limitations.
 
-**Deferred:** the Cloud Monitoring alert policy — it depends on real logs
-matching its filter (`cloud_run_revision` or `cloud_function` resource
-types), which only exist once the sample app is deployed to GCP. See the
-comment in `infra/terraform/monitoring.tf` for details. Will be re-enabled
-once the sample app is deployed.
+The Cloud Logging sink from the first design was removed: it captured generic
+Cloud Run request logs and flooded the dead-letter table with millions of rows,
+and the app publishes to Pub/Sub directly, so it was never needed.
 
-## CI/CD
+## Dashboard
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push/PR to
-`main`:
+`app/dashboard/app.py` reads real BigQuery data only (there is no demo mode). It
+shows requests, error rate, latency, status codes, per-service errors, a freshness
+warning when logs stop arriving, and a table of recent incidents, with detected
+incidents marked on the charts.
 
-- Python unit tests for the ingestion function
-- Terraform format check + validate (no live GCP calls — credentials
-  aren't wired into CI yet)
+```bash
+cd app/dashboard
+pip install -r requirements.txt
+python3 -m streamlit run app.py --server.port=8501 --server.headless=true \
+  --server.enableCORS=false --server.enableXsrfProtection=false
+```
 
-`main` is branch-protected — changes go through a PR with required review.
+In Cloud Shell, open it with Web Preview on port 8501. (The two CORS/XSRF flags
+are needed behind that proxy.) The Dockerfile is Cloud Run-ready, but the org
+policy blocks public access, so a deployed copy is only reachable through
+`gcloud run services proxy`. `docs/dashboard-setup.md` is the original Looker
+Studio spec and is kept for history.
+
+## Running a demo
+
+See [`docs/demo-runbook.md`](docs/demo-runbook.md) for the pre-flight checklist,
+the script, and troubleshooting.
+
+## Operating notes (lessons from the build)
+
+- **Authentication:** the org blocks `allUsers`, so every service call needs an
+  identity token scoped to the service URL
+  (`gcloud auth print-identity-token --audiences=<service-url>`).
+- **Redeploys can drop IAM grants:** re-check `roles/run.invoker` after
+  redeploying a Cloud Run service. `deploy.sh` re-applies it for the detector.
+- **Roles the runtime account needs:** BigQuery data editor (streaming inserts)
+  and **BigQuery job user** (running queries; data editor alone does not include
+  it), plus run invoker on the functions it calls.
+- **Cloud Run freezes CPU after the response:** the sample app waits on
+  `future.result()` for every Pub/Sub publish, otherwise messages are lost.
+- **BigQuery streaming buffer:** rows can't be deleted or updated for roughly 90
+  minutes after insert.
+- **Cost:** pause the Scheduler job and stop the traffic generator when idle
+  (`gcloud scheduler jobs pause detector-job --location=us-west1`). After
+  resuming, allow about 15 minutes for the baseline to refill.
 
 ## Incident summaries
 
-`app/detection/vertex_summary.py` generates incident summaries using a
-deterministic, rule-based generator — this is the primary, supported
-path, with no external API dependency or cost.
-
-A real Vertex AI (Gemini) integration is also written and can be enabled
-via `USE_LIVE_VERTEX_AI=true`, as an optional enhancement. As of testing,
-this project's GCP setup doesn't have full generative-model access
-enabled, so this path isn't currently verified working — if enabled and
-the call fails for any reason, it automatically falls back to the
-rule-based generator so the pipeline never breaks.
-
-## Notifications
-
-Alerting is delivered via email through the Cloud Monitoring alert policy
-(`infra/terraform/monitoring.tf`), sent to the address configured in
-`alert_email` (`infra/terraform/variables.tf`). This is the only alerting
-path for this project — a team Slack workspace does not exist and is not
-expected to be set up.
+`app/detection/vertex_summary.py` generates summaries with a deterministic,
+rule-based generator, which is the primary path. A Vertex AI (Gemini) path exists
+behind `USE_LIVE_VERTEX_AI=true` but is not verified (generative-model access is
+not enabled on this project); on any failure it falls back to the rule-based text.
 
 ## Security notes
 
-A repo-wide check (commit history, `.gitignore` coverage, committed
-files) found no exposed secrets or credential files. Per-component
-service accounts (one scoped identity per Cloud Function, rather than
-shared defaults) were deliberately deferred — see
-[ADR 002](docs/adr.md#adr-002-deferred--per-component-service-accounts)
-for the reasoning and what a complete version would involve.
+A repo-wide check found no committed secrets. Per-component service accounts are
+deliberately deferred; the functions currently run as the default compute service
+account (see [ADR 002](docs/adr.md#adr-002-deferred--per-component-service-accounts)).
+`deploy.sh` and some docs contain project-specific identifiers, so review them
+before making the repository public.
 
-## Status
+## Results
 
-**Built and verified locally:**
-- Sample app + traffic generator, generating realistic logs with
-  injectable anomalies
-- Ingestion Cloud Function (unit + integration tested)
-- Anomaly detection with alert deduplication (rolling z-score on latency
-  and error rate)
-- Incident summary generation (rule-based; Vertex AI optional, not
-  currently verified working)
-- Incident recording to BigQuery (code complete, first real write pending
-  sample app deployment)
-- Email alerting (configured, live)
-- Full pipeline wired and confirmed working end-to-end locally
+In forced-burst tests the detector fired for both metrics each time. First test:
+error rate 1.4% to 25.7% (z = 24.3) and latency 144 ms to 1,136 ms (z = 41.2).
+Back-to-back bursts inside the same 30-minute window also fired (error rate z up
+to 34, latency z up to 42), which the earlier mean/standard-deviation baseline
+failed to do.
 
-**Live on real GCP:**
-- BigQuery dataset + 3 tables, Pub/Sub + DLQ, logging sink, log-based
-  metric, email notification channel (12 resources applied via Terraform)
+## Known limitations
 
-**Deferred:**
-- Cloud Monitoring alert policy (depends on sample app deployment)
+- Detection is global (`all-services`), not per service, so it cannot say which
+  service is failing.
+- Latency is noisy: the sample app injects random spikes, so thresholds are a
+  trade-off between sensitivity and false alerts.
+- The Cloud Run services, functions and Scheduler job are not yet in Terraform.
+- Incident summaries are rule-based; the Vertex AI path is unverified.
+- Per-component service accounts are deferred (ADR 002).
+- CI runs Terraform validate only (no live GCP calls).
 
-**Not started:**
-- Sample app deployment to GCP (Cloud Run)
-- Dashboard (spec complete — see `docs/dashboard-setup.md` — build
-  pending real data)
-- Demo script and rehearsal
+## Team
+
+- **Person A (infra and pipeline):** GCP setup, Pub/Sub, ingestion function,
+  BigQuery, detector deployment, monitoring and alerting, Terraform, CI/CD.
+- **Person B (app, logic, presentation):** sample app, detection logic, summaries
+  and dashboard. Parts of this work were built by Person A as a working draft and
+  are pending Person B's review.
+
+## Local development
+
+See [`local-dev-README.md`](local-dev-README.md) to run the sample app, traffic
+generator and the prototype detector against a local Pub/Sub emulator, with no
+cloud credentials or cost.
