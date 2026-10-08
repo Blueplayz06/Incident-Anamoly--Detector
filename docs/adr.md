@@ -112,3 +112,58 @@ Cloud Function (ingestion, and any future detection/alerting functions),
 scope each to only the IAM roles it actually needs (e.g. the ingestion
 function needs BigQuery write access but not Pub/Sub admin), and update
 Terraform accordingly.
+
+## ADR 003: Detector reads BigQuery on a schedule instead of pulling Pub/Sub
+
+**Status:** Accepted
+
+**Context.** The first detector (`app/detection/anomaly_detector.py`) was a long-running
+loop. It pulled messages from the `log-ingestion-sub` subscription and kept its rolling
+baseline and alert cooldown in memory. That has four problems in production:
+
+- It acknowledges the messages it pulls, so any other consumer of that subscription would
+  silently lose them.
+- Its state (baseline and cooldown) is lost whenever the process restarts, and a
+  Scheduler-triggered function starts fresh on every call.
+- A loop needs an always-on process; Cloud Run freezes CPU between requests unless it is
+  configured for always-allocated CPU and a minimum instance, which costs money all day.
+- Every log is already persisted in BigQuery, so reading from the stream duplicates a
+  source of truth the dashboard also uses.
+
+**Decision.** Run the detector as a stateless Gen 2 Cloud Function (`anomaly-detector`)
+that Cloud Scheduler calls every minute. Each run queries per-minute stats for the last 30
+minutes from BigQuery, evaluates the most recent complete minutes, and reads the alert
+cooldown from the `incidents` table. A confirmed anomaly is written to `incidents` and
+emitted as a structured `ANOMALY_DETECTED` log line, which a log-based metric and alert
+policy turn into an email.
+
+**Refinements made after testing.**
+
+- An anomaly must hold for 2 consecutive complete minutes, which filters one-minute random
+  spikes without keeping state.
+- The baseline uses median and MAD instead of mean and standard deviation. With the
+  original baseline, a burst inside the 30-minute window inflated the spread and hid the
+  next burst (second-burst z-scores of about 2.4 instead of above 13); the robust baseline
+  fixed this.
+- A standard-deviation floor stops a constant baseline (for example 0% errors) from
+  disabling detection.
+
+**Alternatives considered.**
+
+- *Always-on Cloud Run service running the original loop:* works, but costs money around
+  the clock and keeps the state problem on instance restarts.
+- *Keeping the prototype for production:* rejected for the subscription and state problems
+  above. It remains in the repo for local development against the Pub/Sub emulator.
+
+**Consequences.**
+
+- (+) Stateless, restartable, cheap, and testable with `?dry_run=1`; the detector and the
+  dashboard read the same data.
+- (-) Detection takes about 2-3 minutes after an anomaly starts (up to one minute of
+  Scheduler delay plus two confirming minutes).
+- (-) It depends on BigQuery being queryable shortly after streaming inserts, and the
+  runtime service account needs BigQuery job user as well as data editor.
+- (-) The function and Scheduler job are created with `gcloud` (`deploy.sh`), not
+  Terraform; moving them into Terraform is a follow-up.
+- (-) Detection is global (`all-services`), not per service; per-service detection is
+  future work.
