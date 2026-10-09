@@ -1,34 +1,23 @@
-git #!/usr/bin/env bash
-# Run from app/detector-service/ in Cloud Shell.
+#!/usr/bin/env bash
+# Deploys the anomaly-detector function. Run from app/detector-service/ in Cloud Shell.
+# The Scheduler job and the IAM grants it needs are managed by Terraform
+# (infra/terraform/detector_runtime.tf); run `terraform apply` there if they go missing.
 set -euo pipefail
-PROJECT=jio-cloud-training
-REGION=us-west1
-SA=868369668937-compute@developer.gserviceaccount.com
 
-# Reuse the existing modules instead of maintaining copies (don't commit the copies).
+REGION=us-west1
+PROJECT=$(gcloud config get-value project)
+NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+SA="${NUMBER}-compute@developer.gserviceaccount.com"
+
+# Reuse the shared modules instead of keeping copies (the copies are git-ignored).
 cp ../detection/incidents_store.py ../detection/vertex_summary.py .
 
-# Queries need jobs.create; bigquery.dataEditor alone does NOT include it.
-gcloud projects add-iam-policy-binding $PROJECT \
-  --member="serviceAccount:$SA" --role="roles/bigquery.jobUser"
-
-gcloud functions deploy anomaly-detector --gen2 --region=$REGION \
+gcloud functions deploy anomaly-detector --gen2 --region="$REGION" \
   --runtime=python312 --source=. --entry-point=run_detection \
-  --trigger-http --no-allow-unauthenticated --service-account=$SA
+  --trigger-http --no-allow-unauthenticated --service-account="$SA"
 
-gcloud run services add-iam-policy-binding anomaly-detector --region=$REGION \
-  --member="serviceAccount:$SA" --role="roles/run.invoker"
-
-URL=$(gcloud functions describe anomaly-detector --gen2 --region=$REGION \
+URL=$(gcloud functions describe anomaly-detector --gen2 --region="$REGION" \
   --format='value(serviceConfig.uri)')
-
-gcloud services enable cloudscheduler.googleapis.com
-gcloud scheduler jobs create http detector-job --location=$REGION \
-  --schedule="* * * * *" --uri="$URL" --http-method=POST \
-  --oidc-service-account-email=$SA --oidc-token-audience="$URL" \
-|| gcloud scheduler jobs update http detector-job --location=$REGION \
-  --schedule="* * * * *" --uri="$URL" --http-method=POST \
-  --oidc-service-account-email=$SA --oidc-token-audience="$URL"
-
-echo "Deployed. Dry-run test:"
+echo "Deployed: $URL"
+echo "Dry-run test:"
 echo "curl -H \"Authorization: Bearer \$(gcloud auth print-identity-token --audiences=$URL)\" \"$URL?dry_run=1\""
