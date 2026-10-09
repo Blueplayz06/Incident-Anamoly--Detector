@@ -15,7 +15,7 @@ Test without side effects:  <function-url>?dry_run=1
 import json
 import os
 import statistics
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import functions_framework
 from google.cloud import bigquery
@@ -51,8 +51,16 @@ def bq():
     return _bq
 
 
-def fetch_buckets():
-    """Last BASELINE_MINUTES + CONFIRM_MINUTES complete minutes, oldest first."""
+def minute_boundary():
+    """Start of the current (still incomplete) minute, UTC. Taken once per run in
+    Python, so the query window and the 'latest complete minute' cannot disagree
+    when a minute boundary falls between two BigQuery calls."""
+    return datetime.now(timezone.utc).replace(second=0, microsecond=0)
+
+
+def fetch_buckets(end):
+    """Complete minutes in [end - (BASELINE_MINUTES + CONFIRM_MINUTES), end), oldest first."""
+    start = end - timedelta(minutes=BASELINE_MINUTES + CONFIRM_MINUTES)
     sql = f"""
     SELECT
       TIMESTAMP_TRUNC(timestamp, MINUTE) AS bucket,
@@ -60,26 +68,17 @@ def fetch_buckets():
       AVG(latency_ms) AS avg_latency,
       COUNTIF(log_level = 'ERROR') / COUNT(*) AS error_rate
     FROM `{LOGS_TABLE}`
-    WHERE timestamp >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MINUTE),
-                                     INTERVAL @mins MINUTE)
-      AND timestamp <  TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MINUTE)
+    WHERE timestamp >= @start AND timestamp < @end
     GROUP BY bucket
     ORDER BY bucket
     """
     cfg = bigquery.QueryJobConfig(
         query_parameters=[
-            bigquery.ScalarQueryParameter("mins", "INT64", BASELINE_MINUTES + CONFIRM_MINUTES)
+            bigquery.ScalarQueryParameter("start", "TIMESTAMP", start),
+            bigquery.ScalarQueryParameter("end", "TIMESTAMP", end),
         ]
     )
     return [dict(r) for r in bq().query(sql, job_config=cfg).result()]
-
-
-def latest_complete_minute():
-    row = list(bq().query(
-        "SELECT TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), MINUTE), "
-        "INTERVAL 1 MINUTE) AS t"
-    ).result())[0]
-    return row["t"]
 
 
 def baseline_stats(history, sd_floor, z_threshold):
@@ -139,8 +138,9 @@ def raise_incident(anomaly_type, current, baseline, z):
 @functions_framework.http
 def run_detection(request):
     dry_run = request.args.get("dry_run") == "1"
-    buckets = fetch_buckets()
-    expected = latest_complete_minute()
+    end = minute_boundary()
+    buckets = fetch_buckets(end)
+    expected = end - timedelta(minutes=1)
 
     # The last CONFIRM_MINUTES minutes must all exist, be consecutive, and have
     # enough traffic; otherwise there is nothing trustworthy to evaluate.
@@ -150,7 +150,10 @@ def run_detection(request):
             or [b["bucket"] for b in recent] != wanted
             or any(b["n"] < MIN_LOGS_PER_BUCKET for b in recent)):
         return {"status": "skipped",
-                "reason": f"need {CONFIRM_MINUTES} consecutive recent minutes with >= {MIN_LOGS_PER_BUCKET} logs"}, 200
+                "reason": f"need {CONFIRM_MINUTES} consecutive recent minutes with >= {MIN_LOGS_PER_BUCKET} logs",
+                "expected_minute": expected.isoformat(),
+                "latest_buckets": [{"minute": b["bucket"].isoformat(), "logs": b["n"]}
+                                   for b in buckets[-(CONFIRM_MINUTES + 2):]]}, 200
 
     baseline = [b for b in buckets[:-CONFIRM_MINUTES] if b["n"] >= MIN_LOGS_PER_BUCKET]
     if len(baseline) < MIN_BASELINE_BUCKETS:
