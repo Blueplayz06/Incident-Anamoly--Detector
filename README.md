@@ -80,12 +80,13 @@ infra/terraform/      infrastructure as code
 
 **Terraform (`infra/terraform/`)**: BigQuery dataset and tables, Pub/Sub topics,
 subscriptions and dead-letter queue, log-based metrics, the email notification
-channel, and the anomaly alert policy (`anomaly_alerting.tf`). State is in a GCS
-bucket. Resources are pinned to `us-west1` by an org-level location policy.
+channel, the anomaly alert policy (`anomaly_alerting.tf`), and the detector's
+Cloud Scheduler job plus the IAM grants it needs (`detector_runtime.tf`). State is
+in a GCS bucket. Resources are pinned to `us-west1` by an org-level location policy.
 
-**Deployed with `gcloud` (not yet in Terraform):** the sample app (Cloud Run),
-the `ingest-log` and `anomaly-detector` functions, and the Cloud Scheduler job
-(`app/detector-service/deploy.sh`). This is a known gap, listed under limitations.
+**Deployed with `gcloud` (not yet in Terraform):** the sample app (Cloud Run) and
+the `ingest-log` and `anomaly-detector` functions (`app/detector-service/deploy.sh`
+deploys the detector). This is a known gap, listed under limitations.
 
 The Cloud Logging sink from the first design was removed: it captured generic
 Cloud Run request logs and flooded the dead-letter table with millions of rows,
@@ -122,7 +123,8 @@ the script, and troubleshooting.
   identity token scoped to the service URL
   (`gcloud auth print-identity-token --audiences=<service-url>`).
 - **Redeploys can drop IAM grants:** re-check `roles/run.invoker` after
-  redeploying a Cloud Run service. `deploy.sh` re-applies it for the detector.
+  redeploying a Cloud Run service. For the detector, `terraform apply` in
+  `infra/terraform` restores the grant (it is managed in `detector_runtime.tf`).
 - **Roles the runtime account needs:** BigQuery data editor (streaming inserts)
   and **BigQuery job user** (running queries; data editor alone does not include
   it), plus run invoker on the functions it calls.
@@ -163,7 +165,8 @@ failed to do.
   service is failing.
 - Latency is noisy: the sample app injects random spikes, so thresholds are a
   trade-off between sensitivity and false alerts.
-- The Cloud Run services, functions and Scheduler job are not yet in Terraform.
+- The Cloud Run services and the two functions are deployed with `gcloud`, not Terraform
+  (the Scheduler job and runtime IAM are in Terraform).
 - Incident summaries are rule-based; the Vertex AI path is unverified.
 - Per-component service accounts are deferred (ADR 002).
 - CI runs Terraform validate only (no live GCP calls).

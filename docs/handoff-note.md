@@ -55,8 +55,8 @@ See `README.md` for the architecture and `docs/demo-runbook.md` for how to run a
 ## Known gaps and open items
 
 - Detection is global, not per service.
-- The Cloud Run services, both functions and the Scheduler job were created with
-  `gcloud` and are not yet in Terraform.
+- The Cloud Run services and both functions were created with `gcloud` and are not
+  yet in Terraform (the Scheduler job and runtime IAM grants are).
 - Alert delivery was verified through a temporary test channel; delivery to the
   configured team address has not been verified.
 - Vertex AI summaries are unverified (generative-model access is not enabled).
