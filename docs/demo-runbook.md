@@ -92,3 +92,13 @@ gcloud scheduler jobs pause detector-job --location=us-west1
 
 If a temporary personal alert channel was added for testing, delete it with
 `gcloud beta monitoring channels delete <channel-name>`.
+## Rehearsal log (2026-10-12)
+
+| Step | Time (UTC) | Notes |
+|---|---|---|
+| Baseline ready | 05:49 | 18 baseline minutes, pre-burst z-scores between -0.7 and 0.5 |
+| Burst triggered | about 05:50 | Estimated from the script's 5-minute wait |
+| First incident (latency, z 30.4) | 05:52:04 | |
+| Second incident (error rate, z 16.0) | 05:53:04 | |
+| Alert in team mailbox | not checked yet | Delivery to the team mailbox not yet verified |
+| Total rehearsal length | about 6 min | From pressing Enter on the burst script to its last line (excludes the baseline wait) |
