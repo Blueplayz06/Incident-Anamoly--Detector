@@ -1,7 +1,6 @@
 # Incident/Log Anomaly Detector
 
-A GCP-based automated incident and log anomaly detection system, built as a
-2-person internship project. It ingests application logs from a sample
+A GCP-based automated incident and log anomaly detection system, built as an internship project. It ingests application logs from a sample
 e-commerce app, detects error-rate and latency spikes with a robust statistical
 check, records incidents in BigQuery, emails an alert, and shows everything on a
 dashboard.
