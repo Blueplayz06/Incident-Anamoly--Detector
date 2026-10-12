@@ -1,0 +1,27 @@
+name: detector-tests
+
+on:
+  pull_request:
+    paths:
+      - "app/detector-service/**"
+      - "app/detection/**"
+      - ".github/workflows/detector-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/detector-service/**"
+      - "app/detection/**"
+      - ".github/workflows/detector-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: pip install pytest functions-framework google-cloud-bigquery
+      - name: Run detector tests
+        run: python -m pytest app/detector-service/test_detector.py -q
