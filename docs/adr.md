@@ -163,7 +163,8 @@ policy turn into an email.
   Scheduler delay plus two confirming minutes).
 - (-) It depends on BigQuery being queryable shortly after streaming inserts, and the
   runtime service account needs BigQuery job user as well as data editor.
-- (-) The function and Scheduler job are created with `gcloud` (`deploy.sh`), not
-  Terraform; moving them into Terraform is a follow-up.
+- (-) The function is deployed with `gcloud` (`deploy.sh`), not Terraform; the Scheduler
+  job and runtime IAM grants have since moved into Terraform
+  (`infra/terraform/detector_runtime.tf`).
 - (-) Detection is global (`all-services`), not per service; per-service detection is
   future work.

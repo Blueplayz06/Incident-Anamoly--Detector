@@ -1,3 +1,6 @@
+> **Superseded:** the dashboard is now a Streamlit app in `app/dashboard`. This
+> Looker Studio spec is kept for history only.
+
 # Dashboard Setup — Looker Studio
 
 Looker Studio has no Terraform/API-driven setup — this is a manual build
