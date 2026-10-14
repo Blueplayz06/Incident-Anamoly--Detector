@@ -106,9 +106,10 @@ python3 -m streamlit run app.py --server.port=8501 --server.headless=true \
 ```
 
 In Cloud Shell, open it with Web Preview on port 8501. (The two CORS/XSRF flags
-are needed behind that proxy.) The Dockerfile is Cloud Run-ready, but the org
-policy blocks public access, so a deployed copy is only reachable through
-`gcloud run services proxy`. `docs/dashboard-setup.md` is the original Looker
+are needed behind that proxy.) The Dockerfile targets Cloud Run but has not been
+built or deployed; the org policy blocks public access, so a deployed copy would
+only be reachable through `gcloud run services proxy`. `docs/dashboard-setup.md`
+is the original Looker
 Studio spec and is kept for history.
 
 ## Running a demo

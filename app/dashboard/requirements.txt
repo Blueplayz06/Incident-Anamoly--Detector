@@ -1,5 +1,5 @@
-streamlit>=1.30.0
-google-cloud-bigquery>=3.14.0
-pandas>=2.0.0
-plotly>=5.18.0
-db-dtypes>=1.2.0
+streamlit==1.64.0
+google-cloud-bigquery==3.43.0
+pandas==3.0.5
+plotly==7.1.0
+db-dtypes==1.7.1
