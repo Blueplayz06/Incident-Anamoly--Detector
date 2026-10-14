@@ -170,14 +170,6 @@ failed to do.
 - Per-component service accounts are deferred (ADR 002).
 - CI runs Terraform validate only (no live GCP calls).
 
-## Team
-
-- **Person A (infra and pipeline):** GCP setup, Pub/Sub, ingestion function,
-  BigQuery, detector deployment, monitoring and alerting, Terraform, CI/CD.
-- **Person B (app, logic, presentation):** sample app, detection logic, summaries
-  and dashboard. Parts of this work were built by Person A as a working draft and
-  are pending Person B's review.
-
 ## Local development
 
 See [`local-dev-README.md`](local-dev-README.md) to run the sample app, traffic
