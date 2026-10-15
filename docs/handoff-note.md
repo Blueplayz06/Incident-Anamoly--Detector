@@ -63,8 +63,8 @@ See `README.md` for the architecture and `docs/demo-runbook.md` for how to run a
 - Detection is global, not per service.
 - The Cloud Run services and both functions were created with `gcloud` and are not
   yet in Terraform (the Scheduler job and runtime IAM grants are).
-- Alert delivery was verified through a temporary test channel; delivery to the
-  configured team address has not been verified.
+- Alert delivery is verified to the configured team address and to a personal email
+  channel. The personal channel is attached with `gcloud` and ignored by Terraform.
 - Vertex AI summaries are unverified (generative-model access is not enabled).
 - Worth checking: whether the dead-letter table keeps receiving invalid messages
   while the traffic generator runs (it was cleared once after a logging-sink flood

@@ -90,8 +90,8 @@ pkill -f traffic_generator
 gcloud scheduler jobs pause detector-job --location=us-west1
 ```
 
-If a temporary personal alert channel was added for testing, delete it with
-`gcloud beta monitoring channels delete <channel-name>`.
+The personal alert email channel is attached outside Terraform and is kept on purpose;
+Terraform ignores it (`ignore_changes` on the alert policy's notification channels).
 ## Rehearsal log (2026-10-12)
 
 | Step | Time (UTC) | Notes |
