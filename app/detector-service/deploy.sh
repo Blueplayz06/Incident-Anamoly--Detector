@@ -14,7 +14,8 @@ cp ../detection/incidents_store.py ../detection/vertex_summary.py .
 
 gcloud functions deploy anomaly-detector --gen2 --region="$REGION" \
   --runtime=python312 --source=. --entry-point=run_detection \
-  --trigger-http --no-allow-unauthenticated --service-account="$SA"
+  --trigger-http --no-allow-unauthenticated --service-account="$SA" \
+  --update-env-vars=USE_LIVE_VERTEX_AI=true,VERTEX_MODEL=gemini-2.5-flash,VERTEX_AI_REGION=us-west1
 
 URL=$(gcloud functions describe anomaly-detector --gen2 --region="$REGION" \
   --format='value(serviceConfig.uri)')
