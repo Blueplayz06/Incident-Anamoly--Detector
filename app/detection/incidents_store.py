@@ -34,6 +34,7 @@ def write_incident(
     z_score: float,
     summary: str,
     alert_sent: bool,
+    summary_source: str = "unknown",
 ) -> bool:
     """
     Writes one incident row to BigQuery. Returns True on success, False on
@@ -51,6 +52,7 @@ def write_incident(
         "z_score": z_score,
         "summary": summary,
         "alert_sent": alert_sent,
+        "summary_source": summary_source,
     }
 
     try:

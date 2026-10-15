@@ -1,47 +1,44 @@
 """
-Generates a natural-language incident summary from anomaly data.
+Incident summaries: Vertex AI (Gemini) first, deterministic rule-based fallback.
 
-Primary path: a deterministic, rule-based summary generator (no external
-dependency, no API cost, works identically every time). This is the
-default and the design this project ships with.
-
-Optional enhancement: a real Vertex AI (Gemini) call can be enabled via
-USE_LIVE_VERTEX_AI=true. As of testing on 2026-09-02, this project's
-GCP setup does not have full generative-model API access enabled, and
-model availability/naming for Gemini also changes over time — so this
-path is best-effort and not currently verified working. If it's ever
-enabled and the call fails for any reason, this module automatically
-falls back to the rule-based generator, so the pipeline never breaks.
+Live Vertex AI is opt-in via USE_LIVE_VERTEX_AI=true. Verified working on
+2026-10-15 with gemini-2.5-flash and gemini-2.5-flash-lite in us-west1 (the
+earlier gemini-1.5-flash name is retired). Model and region come from
+VERTEX_MODEL and VERTEX_AI_REGION, so a model retirement is an env-var change,
+not a code change. If the call fails or returns nothing, the rule-based
+generator is used and a structured VERTEX_FALLBACK warning is logged, so the
+pipeline never breaks and the fallback is never silent.
 """
 
+import json
 import os
 
 PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT", "jio-cloud-training")
-REGION = os.environ.get("VERTEX_AI_REGION", "us-west1")  # matches the org's resourceLocations constraint
-
-# Off by default. This project's rule-based generator is the primary,
-# supported path — see module docstring. Only enable this once Vertex AI
-# generative-model access is confirmed working for this project.
+REGION = os.environ.get("VERTEX_AI_REGION", "us-west1")
+MODEL = os.environ.get("VERTEX_MODEL", "gemini-2.5-flash")
 USE_LIVE_VERTEX_AI = os.environ.get("USE_LIVE_VERTEX_AI", "false").lower() == "true"
 
-_model = None
+_client = None
 
 
-def _get_model():
-    """Lazily initializes the Vertex AI client — keeps this importable
-    without live GCP credentials when USE_LIVE_VERTEX_AI is false."""
-    global _model
-    if _model is None:
-        import vertexai
-        from vertexai.generative_models import GenerativeModel
+def _get_client():
+    """Lazy init keeps this importable without GCP credentials or the SDK."""
+    global _client
+    if _client is None:
+        from google import genai
+        from google.genai import types
 
-        vertexai.init(project=PROJECT_ID, location=REGION)
-        _model = GenerativeModel("gemini-1.5-flash")  # TESTING: try alternate model names if this 404s
-    return _model
+        _client = genai.Client(
+            vertexai=True,
+            project=PROJECT_ID,
+            location=REGION,
+            http_options=types.HttpOptions(timeout=15000),  # milliseconds
+        )
+    return _client
 
 
 def _build_prompt(service_name: str, anomaly_type: str, current_value: float,
-                   baseline_value: float, z_score: float) -> str:
+                  baseline_value: float, z_score: float) -> str:
     return (
         f"An anomaly was detected in an application's {anomaly_type} metric.\n\n"
         f"Service: {service_name}\n"
@@ -51,15 +48,12 @@ def _build_prompt(service_name: str, anomaly_type: str, current_value: float,
         f"Z-score: {z_score:.2f}\n\n"
         f"Write a 2-3 sentence incident summary that a site reliability "
         f"engineer could quickly read to understand what's happening and "
-        f"what to check next. Be concise and specific — no filler."
+        f"what to check next. Be concise and specific, no filler."
     )
 
 
 def _rule_based_summary(service_name: str, anomaly_type: str, current_value: float,
-                         baseline_value: float, z_score: float) -> str:
-    """The primary summary generator for this project — deterministic,
-    no external dependency. Used directly by default, and also used as
-    the automatic fallback if a live Vertex AI call is enabled but fails."""
+                        baseline_value: float, z_score: float) -> str:
     if anomaly_type == "latency":
         severity = "significant" if z_score > 5 else "moderate"
         return (
@@ -90,35 +84,34 @@ def _rule_based_summary(service_name: str, anomaly_type: str, current_value: flo
     )
 
 
-def generate_incident_summary(
-    service_name: str,
-    anomaly_type: str,
-    current_value: float,
-    baseline_value: float,
-    z_score: float,
-) -> str:
-    """
-    Same signature regardless of which path generates the summary —
-    anomaly_detector.py and notifications.py need no changes either way.
-
-    Uses the rule-based generator by default. If USE_LIVE_VERTEX_AI=true,
-    attempts a real Vertex AI call first and falls back to the rule-based
-    generator automatically if that call fails for any reason.
-    """
+def generate_incident_summary_ex(service_name, anomaly_type, current_value,
+                                 baseline_value, z_score):
+    """Returns (summary, source). source is rule_based, rule_based_fallback
+    or vertex:<model>."""
+    args = (service_name, anomaly_type, current_value, baseline_value, z_score)
     if not USE_LIVE_VERTEX_AI:
-        return _rule_based_summary(
-            service_name, anomaly_type, current_value, baseline_value, z_score
-        )
-
+        return _rule_based_summary(*args), "rule_based"
     try:
-        model = _get_model()
-        prompt = _build_prompt(
-            service_name, anomaly_type, current_value, baseline_value, z_score
+        resp = _get_client().models.generate_content(
+            model=MODEL,
+            contents=_build_prompt(*args),
+            config={"temperature": 0.2},
         )
-        response = model.generate_content(prompt)
-        return response.text.strip()
+        text = (resp.text or "").strip()
+        if not text:
+            raise ValueError("empty response from model")
+        return text, f"vertex:{MODEL}"
     except Exception as e:
-        print(f"Vertex AI call failed, using rule-based generator: {e}")
-        return _rule_based_summary(
-            service_name, anomaly_type, current_value, baseline_value, z_score
-        )
+        print(json.dumps({
+            "severity": "WARNING",
+            "message": "VERTEX_FALLBACK",
+            "model": MODEL,
+            "region": REGION,
+            "error": f"{type(e).__name__}: {str(e)[:300]}",
+        }))
+        return _rule_based_summary(*args), "rule_based_fallback"
+
+
+def generate_incident_summary(*args, **kwargs) -> str:
+    """Backwards-compatible: same signature as before, returns text only."""
+    return generate_incident_summary_ex(*args, **kwargs)[0]

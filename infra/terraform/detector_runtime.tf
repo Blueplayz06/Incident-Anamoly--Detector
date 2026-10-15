@@ -72,3 +72,10 @@ resource "google_pubsub_topic_iam_member" "app_publisher" {
   role    = "roles/pubsub.publisher"
   member  = "serviceAccount:${local.compute_sa}"
 }
+
+# The detector calls Gemini on Vertex AI to write incident summaries.
+resource "google_project_iam_member" "detector_vertex_user" {
+  project = var.project_id
+  role    = "roles/aiplatform.user"
+  member  = "serviceAccount:${local.compute_sa}"
+}

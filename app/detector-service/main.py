@@ -21,7 +21,7 @@ import functions_framework
 from google.cloud import bigquery
 
 from incidents_store import write_incident
-from vertex_summary import generate_incident_summary
+from vertex_summary import generate_incident_summary_ex
 
 PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT", "jio-cloud-training")
 DATASET_ID = "incident_logs"
@@ -107,7 +107,7 @@ def recently_alerted(anomaly_type):
 
 
 def raise_incident(anomaly_type, current, baseline, z):
-    summary = generate_incident_summary(
+    summary, source = generate_incident_summary_ex(
         service_name="all-services",
         anomaly_type=anomaly_type,
         current_value=current,
@@ -123,8 +123,9 @@ def raise_incident(anomaly_type, current, baseline, z):
         "baseline_value": baseline,
         "z_score": z,
         "summary": summary,
+        "summary_source": source,
     }))
-    write_incident(
+    persisted = write_incident(
         anomaly_type=anomaly_type,
         service_name="all-services",
         current_value=current,
@@ -132,12 +133,22 @@ def raise_incident(anomaly_type, current, baseline, z):
         z_score=z,
         summary=summary,
         alert_sent=True,  # alert log line emitted; email delivery is Monitoring's job
+        summary_source=source,
     )
+    if not persisted:
+        print(json.dumps({
+            "severity": "ERROR",
+            "message": "INCIDENT_WRITE_FAILED",
+            "anomaly_type": anomaly_type,
+        }))
 
 
 @functions_framework.http
 def run_detection(request):
     dry_run = request.args.get("dry_run") == "1"
+    if request.args.get("summary_test") == "1":
+        text, source = generate_incident_summary_ex("all-services", "latency", 1170.0, 122.0, 30.4)
+        return {"summary_source": source, "summary": text}, 200
     end = minute_boundary()
     buckets = fetch_buckets(end)
     expected = end - timedelta(minutes=1)
