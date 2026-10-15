@@ -77,7 +77,8 @@ resource "google_bigquery_table" "incidents" {
     { name = "baseline_value", type = "FLOAT", mode = "REQUIRED" },
     { name = "z_score", type = "FLOAT", mode = "REQUIRED" },
     { name = "summary", type = "STRING", mode = "REQUIRED", description = "Generated incident summary (Vertex AI or templated fallback)" },
-    { name = "alert_sent", type = "BOOLEAN", mode = "REQUIRED", description = "Whether the Slack/email alert was successfully delivered" }
+    { name = "alert_sent", type = "BOOLEAN", mode = "REQUIRED", description = "True once the ANOMALY_DETECTED alert log line is emitted; email delivery is left to Cloud Monitoring" },
+    { name = "summary_source", type = "STRING", mode = "NULLABLE", description = "rule_based, rule_based_fallback or vertex:<model>" }
   ])
 
   time_partitioning {
