@@ -50,7 +50,7 @@ def run(monkeypatch):
         monkeypatch.setattr(detector, "fetch_buckets", lambda end: buckets)
         monkeypatch.setattr(detector, "recently_alerted", lambda t: recently_alerted)
         monkeypatch.setattr(detector, "write_incident", lambda **kw: incidents.append(kw["anomaly_type"]) or True)
-        monkeypatch.setattr(detector, "generate_incident_summary", lambda **kw: "summary")
+        monkeypatch.setattr(detector, "generate_incident_summary_ex", lambda **kw: ("summary", "test"))
         request = types.SimpleNamespace(args={"dry_run": "1"} if dry_run else {})
         body, status = detector.run_detection(request)
         assert status == 200
