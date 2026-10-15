@@ -38,6 +38,12 @@ resource "google_monitoring_alert_policy" "anomaly_detected" {
 
   notification_channels = [google_monitoring_notification_channel.email_alert.id]
 
+  # A personal email channel is attached to this policy outside Terraform (gcloud) and
+  # is kept on purpose. Without this, every plan would try to detach it.
+  lifecycle {
+    ignore_changes = [notification_channels]
+  }
+
   alert_strategy {
     auto_close = "1800s"
   }
