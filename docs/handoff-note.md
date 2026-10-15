@@ -1,9 +1,9 @@
 # Handoff note: what was built, and what to review
 
-For the teammate picking up the app/logic side. Several parts of that side were
-built as a working draft by the infra owner during an absence, so they have not been
-reviewed by the person they were meant for. Please treat everything below as
-"proposed, not agreed".
+For the teammate who owns the app/logic side. Several parts of that side were built
+as a working draft by the infra owner during an absence, and have since been reviewed
+by that teammate (see "Review outcome" below). The checklist after it is kept as the
+record of what was covered.
 
 ## Where the project stands
 
@@ -11,6 +11,12 @@ The pipeline runs end to end on GCP: sample app -> Pub/Sub -> ingestion function
 BigQuery -> a Scheduler-triggered detector -> incidents table -> alert email, plus a
 Streamlit dashboard. Forced error/latency bursts are detected and alerted reliably.
 See `README.md` for the architecture and `docs/demo-runbook.md` for how to run a demo.
+
+## Review outcome
+
+- **Date:** 2026-10-14
+- **Reviewed:** detector logic, dashboard, sample app
+- **Result:** No changes requested
 
 ## What to review, in priority order
 
