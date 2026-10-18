@@ -13,10 +13,8 @@ terraform {
   }
 
   # Remote state backend — points at the GCS bucket created for this project.
-  # NOTE: bucket name below is a placeholder. Update once the real state
-  # bucket is created (gsutil mb -l us-west1 gs://<project>-tfstate/), and
-  # do not run `terraform init` against this backend until that bucket
-  # actually exists.
+  # The state bucket exists and is in use (created once with
+  # gsutil mb -l us-west1 gs://<project>-tfstate/).
   backend "gcs" {
     bucket = "jio-cloud-training-tfstate"
     prefix = "terraform/state"
