@@ -22,3 +22,4 @@ dist/
 .DS_Store
 app/detector-service/incidents_store.py
 app/detector-service/vertex_summary.py
+infra/terraform/.build/
