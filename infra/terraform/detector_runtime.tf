@@ -11,11 +11,6 @@ locals {
   compute_sa = "${data.google_project.this.number}-compute@developer.gserviceaccount.com"
 }
 
-data "google_cloudfunctions2_function" "detector" {
-  name     = "anomaly-detector"
-  location = var.region
-}
-
 # Calls the detector every minute with an OIDC token (the org blocks public access).
 resource "google_cloud_scheduler_job" "detector" {
   name             = "detector-job"
@@ -26,11 +21,11 @@ resource "google_cloud_scheduler_job" "detector" {
 
   http_target {
     http_method = "POST"
-    uri         = "${data.google_cloudfunctions2_function.detector.service_config[0].uri}/"
+    uri         = "${google_cloudfunctions2_function.detector.service_config[0].uri}/"
 
     oidc_token {
-      service_account_email = local.compute_sa
-      audience              = data.google_cloudfunctions2_function.detector.service_config[0].uri
+      service_account_email = google_service_account.scheduler.email
+      audience              = google_cloudfunctions2_function.detector.service_config[0].uri
     }
   }
 }
