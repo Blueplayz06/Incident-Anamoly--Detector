@@ -20,3 +20,8 @@ variable "error_alert_threshold" {
   type        = number
   default     = 10
 }
+
+variable "demo_user_email" {
+  description = "User allowed to invoke sample-app (the demo operator). Set in terraform.tfvars, never as a committed default."
+  type        = string
+}
