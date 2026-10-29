@@ -64,14 +64,21 @@ def validate_log(payload: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def write_to_bigquery(table_id: str, rows: list[dict]) -> None:
+def write_to_bigquery(table_id: str, rows: list[dict]) -> bool:
+    """Returns True if BigQuery accepted every row. A rejected insert is logged as a
+    structured ERROR line, which the ingest-log error metric and the pipeline failure
+    alert pick up. It does not raise, so one bad row cannot trigger redelivery."""
     table_ref = f"{PROJECT_ID}.{DATASET_ID}.{table_id}"
     errors = get_bq_client().insert_rows_json(table_ref, rows)
     if errors:
-        # In production this should go somewhere more durable than a log
-        # line (e.g. Cloud Monitoring alert) — logged for now, revisit
-        # once alerting is built.
-        print(f"BigQuery insert errors for {table_id}: {errors}")
+        print(json.dumps({
+            "severity": "ERROR",
+            "message": "INGEST_WRITE_FAILED",
+            "table": table_id,
+            "errors": str(errors)[:500],
+        }))
+        return False
+    return True
 
 
 def process_log_message(event, context):
@@ -126,4 +133,14 @@ def process_log_message(event, context):
         "error_type": payload.get("error_type"),
     }
 
-    write_to_bigquery(TABLE_ID, [row])
+    if not write_to_bigquery(TABLE_ID, [row]):
+        write_to_bigquery(
+            DEAD_LETTER_TABLE_ID,
+            [
+                {
+                    "raw_payload": raw_data,
+                    "received_at": datetime.now(timezone.utc).isoformat(),
+                    "error_reason": "BigQuery rejected the row (see the INGEST_WRITE_FAILED log line)",
+                }
+            ],
+        )

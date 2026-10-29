@@ -53,3 +53,16 @@ def test_optional_fields_can_be_missing():
     log = VALID_LOG.copy()
     is_valid, reason = validate_log(log)
     assert is_valid
+
+
+def test_rejected_insert_logs_structured_error_and_returns_false(capsys, monkeypatch):
+    import main as ingest_main
+
+    class FakeClient:
+        def insert_rows_json(self, table_ref, rows):
+            return [{"index": 0, "errors": [{"reason": "invalid"}]}]
+
+    monkeypatch.setattr(ingest_main, "get_bq_client", lambda: FakeClient())
+    assert ingest_main.write_to_bigquery("app_logs", [{"x": 1}]) is False
+    out = capsys.readouterr().out
+    assert "INGEST_WRITE_FAILED" in out and '"severity": "ERROR"' in out
