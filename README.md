@@ -169,7 +169,7 @@ failed to do.
 ## Known limitations
 
 - Detection is global (`all-services`), not per service, so it cannot say which
-  service is failing.
+  service is failing (ADR 005 explains why per-service detection was rejected).
 - Latency is noisy: the sample app injects random spikes, so thresholds are a
   trade-off between sensitivity and false alerts.
 - There is no CD pipeline: code and infrastructure change only through a manual `terraform apply` from a clean, current `main` (ADR 004).
