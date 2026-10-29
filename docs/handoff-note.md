@@ -32,7 +32,7 @@ See `README.md` for the architecture and `docs/demo-runbook.md` for how to run a
    - the thresholds were tuned against the synthetic sample app, not real traffic
 2. **Per-service detection.** The detector reports `all-services`. The dashboard
    already shows services failing independently, so per-service baselines are the
-   most valuable extension.
+   most obvious extension, but a replay of 45 days of logs showed it would raise many false alerts for cart and checkout (ADR 005).
 3. **Consistency of definitions.** An "error" is `log_level = 'ERROR'` in both the
    detector and the dashboard. Check that this matches what the sample app emits.
 4. **Incident summaries** (`app/detection/vertex_summary.py`). Gemini writes them under `detector-sa`,
@@ -57,6 +57,7 @@ See `README.md` for the architecture and `docs/demo-runbook.md` for how to run a
 - ADR 001: Pub/Sub + Cloud Functions over GKE + Kafka
 - ADR 002: per-component service accounts deferred (superseded by ADR 004)
 - ADR 004: Terraform-managed deployments and dedicated service accounts
+- ADR 005: keep detection global instead of per service
 - ADR 003: detector reads BigQuery on a schedule instead of pulling Pub/Sub
 
 ## Known gaps and open items

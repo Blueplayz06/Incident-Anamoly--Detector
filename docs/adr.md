@@ -219,3 +219,44 @@ holds broad project roles.
   applies are manual.
 - (-) Checkov runs in soft-fail mode and its findings have not been triaged.
 - (-) Detection is global (`all-services`), as in ADR 003.
+
+---
+
+## ADR 005: Keep detection global instead of per service
+
+**Status:** Accepted
+**Date:** 2026-10-29
+
+**Context.** The detector evaluates all services together (`all-services`), so an incident cannot say
+which service is failing. Per-service detection was the obvious extension. A 45-day replay
+(`scripts/replay_detection.py`) ran the detector's real rules (30-minute median/MAD baseline, two
+consecutive minutes, 5-minute cooldown, 5-log minimum) over the logged per-minute stats. The window
+held 26 real incidents. An alert counts as "near a real incident" if it falls within 10 minutes of one.
+
+| Mode | Alerts | Near a real incident | Extra |
+|---|---|---|---|
+| Global (current) | 35 | 33 | 2 |
+| Per-service, current rules | 186 | 89 | 97 |
+| Per-service, at least 3 errors per confirming minute | 117 | 75 | 42 |
+
+**Decision.** Keep detection global. Per-service detection stays future work.
+
+**Reasoning.**
+
+- The sample app logs errors in roughly 55% of cart-service minutes and 34% of checkout-service
+  minutes, at about 20 and 10 logs per minute. A single error in a small minute is a large error rate
+  against a baseline median of 0, so two consecutive minutes with one or two errors trip the alert.
+  Even with a minimum error count, cart and checkout produced 12 and 28 extra alerts.
+- Browse-service has almost no errors, and the global rate dilutes the small services, which is why
+  the global detector produced only 2 extra alerts.
+
+**Consequences.**
+
+- (+) Few false alerts, and the detector stays simple and testable.
+- (-) An incident says that something is failing, not which service. Reading the per-service
+  breakdown in the dashboard is a manual step.
+- (-) The replay evaluates every logged minute, including periods when the Scheduler was paused, so
+  its counts are a direction, not a prediction. The traffic is synthetic.
+
+**Future work.** Add the worst-affected service to the incident summary when the global detector
+fires. Alerts would not change, so false alerts would not increase.
