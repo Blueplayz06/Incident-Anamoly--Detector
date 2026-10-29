@@ -2,12 +2,6 @@
 # produces a new image on every deploy. Terraform owns the service's identity,
 # scaling and settings and ignores the image, so a source deploy is not drift.
 
-# Remove this import block after the first successful apply.
-import {
-  to = google_cloud_run_v2_service.sample_app
-  id = "projects/jio-cloud-training/locations/us-west1/services/sample-app"
-}
-
 resource "google_cloud_run_v2_service" "sample_app" {
   name     = "sample-app"
   location = var.region

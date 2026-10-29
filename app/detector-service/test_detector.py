@@ -18,7 +18,7 @@ pytest.importorskip("functions_framework")
 pytest.importorskip("google.cloud.bigquery")
 
 HERE = Path(__file__).resolve().parent
-# incidents_store / vertex_summary live in app/detection (deploy.sh copies them next to main.py)
+# incidents_store / vertex_summary live in app/detection (Terraform archive_file packages them with main.py)
 sys.path.insert(0, str(HERE.parent / "detection"))
 
 # Load under a unique name: app/detection/main.py (the ingestion function) is also called "main".
