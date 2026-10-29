@@ -65,11 +65,15 @@ We chose **Pub/Sub + Cloud Functions**.
 disproportionate to project scale and timeline, despite team familiarity
 with both technologies.
 
+**Update:** the Cloud Logging sink was later removed. It exported generic
+Cloud Run request logs and flooded the dead-letter table, so the sample app
+publishes to Pub/Sub directly (see the README).
+
 ---
 
 # ADR 002: Deferred — Per-Component Service Accounts
 
-Status: Deferred (known limitation)
+Status: Superseded by ADR 004
 Date: 2026-08-20
 
 ## Context
@@ -163,8 +167,55 @@ policy turn into an email.
   Scheduler delay plus two confirming minutes).
 - (-) It depends on BigQuery being queryable shortly after streaming inserts, and the
   runtime service account needs BigQuery job user as well as data editor.
-- (-) The function is deployed with `gcloud` (`deploy.sh`), not Terraform; the Scheduler
-  job and runtime IAM grants have since moved into Terraform
-  (`infra/terraform/detector_runtime.tf`).
+- (-) The function was first deployed with `gcloud`. It is now managed in Terraform
+  (`infra/terraform/functions.tf`) and runs as `detector-sa` (ADR 004).
 - (-) Detection is global (`all-services`), not per service; per-service detection is
   future work.
+
+---
+
+## ADR 004: Terraform-managed deployments and dedicated service accounts
+
+**Status:** Accepted (supersedes ADR 002)
+**Date:** 2026-10-26
+
+**Context.** ADR 002 deferred per-component service accounts. The two Cloud Functions and the
+sample app were deployed with `gcloud` and only read by Terraform, so a clean project could not
+be rebuilt from the repo, and every runtime ran as the default compute service account, which
+holds broad project roles.
+
+**Decision.**
+
+- `ingest-log` and `anomaly-detector` are Terraform resources (`infra/terraform/functions.tf`),
+  imported from the live functions. Their source zips are built from the repo with `archive_file`
+  and stored in a managed bucket, so a deploy is `terraform apply`. `app/detector-service/deploy.sh`
+  is retired.
+- Four dedicated service accounts (`service_accounts.tf`): `sample-app-sa` (publish to the log
+  topic), `ingest-log-sa` (write to the `incident_logs` dataset, receive Pub/Sub events),
+  `detector-sa` (read and write the dataset, run query jobs, call Vertex AI) and
+  `detector-scheduler-sa` (invoke the detector only).
+- `sample-app` is a Terraform resource (`sample_app.tf`) that runs as `sample-app-sa`. Terraform
+  ignores its container image, so `gcloud run deploy --source` rebuilds are not drift.
+- The functions and the sample app have explicit instance caps.
+- The detector calls Gemini (`USE_LIVE_VERTEX_AI`, `VERTEX_MODEL`) and falls back to the rule-based
+  template, logging a `VERTEX_FALLBACK` warning. Each incident records its `summary_source`.
+- Failure alerts (`failure_alerts.tf`) cover a failed incident write, a Vertex fallback and
+  ingest errors.
+- The unused Pub/Sub pull subscription and dead-letter topic were removed. Ingestion is triggered
+  by Eventarc, and invalid messages go to the BigQuery `app_logs_dead_letter` table.
+
+**Consequences.**
+
+- (+) The pipeline can be rebuilt from the repo, and each runtime has only the roles it needs.
+- (-) Terraform zips the working tree. Apply only from a clean, current checkout of `main`.
+- (-) No workload runs as the default compute service account any more, but it still holds broad
+  roles (for example compute and IAM administration) and remains the Cloud Build identity. Removing
+  roles needs the project owner's approval.
+- (-) The `ingest-log` trigger does not retry, so a transient failure drops that message. The
+  ingest error alert is the only safety net.
+- (-) `alert_sent` in the incidents table is set when the alert log line is emitted. It does not
+  record email delivery, which is Cloud Monitoring's job.
+- (-) There is no CD pipeline. CI runs tests, Terraform fmt/validate, gitleaks and checkov;
+  applies are manual.
+- (-) Checkov runs in soft-fail mode and its findings have not been triaged.
+- (-) Detection is global (`all-services`), as in ADR 003.

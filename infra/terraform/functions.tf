@@ -36,12 +36,6 @@ resource "google_storage_bucket_object" "ingest_log" {
   source = data.archive_file.ingest_log.output_path
 }
 
-# Remove this import block after the first successful apply.
-import {
-  to = google_cloudfunctions2_function.ingest_log
-  id = "projects/jio-cloud-training/locations/us-west1/functions/ingest-log"
-}
-
 resource "google_cloudfunctions2_function" "ingest_log" {
   name     = "ingest-log"
   location = var.region
@@ -109,12 +103,6 @@ resource "google_storage_bucket_object" "detector" {
   name   = "anomaly-detector/${data.archive_file.detector.output_md5}.zip"
   bucket = google_storage_bucket.function_source.name
   source = data.archive_file.detector.output_path
-}
-
-# Remove this import block after the first successful apply.
-import {
-  to = google_cloudfunctions2_function.detector
-  id = "projects/jio-cloud-training/locations/us-west1/functions/anomaly-detector"
 }
 
 resource "google_cloudfunctions2_function" "detector" {

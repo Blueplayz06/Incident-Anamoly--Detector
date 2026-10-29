@@ -43,6 +43,7 @@ Checklist before you start:
 - [ ] The last incident is more than 6 minutes old (the 5-minute cooldown would swallow the demo alert)
 - [ ] Tabs open: architecture diagram, dashboard, Cloud Monitoring > Alerting > Incidents, the alert Terraform file, the alert email inbox
 - [ ] A screenshot of a previous clean run is saved as a fallback
+- [ ] Alert emails are not landing in Junk (the 2026-10-12 rehearsal alert did)
 
 ## Script (about 5 minutes)
 
@@ -51,10 +52,10 @@ Checklist before you start:
 | 0:00 | Architecture diagram | App publishes logs to Pub/Sub, a function writes them to BigQuery, a Scheduler-triggered function detects anomalies, incidents go to BigQuery and an alert policy emails. Infra is Terraform, CI is GitHub Actions |
 | 0:30 | Dashboard, normal state | About 40 requests/min, 1-2% errors, ~140 ms latency |
 | 1:00 | Trigger the burst (below) | "This forces errors and latency spikes in the cart and checkout flows" |
-| 1:20 | Explain while waiting 4-5 minutes | 1-minute buckets, 30-minute baseline using median/MAD, two consecutive minutes above threshold, cooldown read from the incidents table, rule-based summaries. Show the Scheduler job and `anomaly_alerting.tf` |
+| 1:20 | Explain while waiting 4-5 minutes | 1-minute buckets, 30-minute baseline using median/MAD, two consecutive minutes above threshold, cooldown read from the incidents table, Gemini-written summaries with a rule-based fallback. Show the Scheduler job and `anomaly_alerting.tf` |
 | 4:30 | Refresh the dashboard | The spike, the red X incident markers, the incident rows with summaries |
 | 5:00 | Cloud Monitoring incident page, then the email | The alert that fired |
-| 5:30 | Stop the burst, then limitations | Global (not per-service) detection, noisy latency baseline, rule-based summaries, deferred per-component service accounts |
+| 5:30 | Stop the burst, then limitations | Global (not per-service) detection, noisy latency baseline, no automated deploy pipeline (deploys are `terraform apply`), default compute account still holds broad roles |
 
 Trigger and stop:
 

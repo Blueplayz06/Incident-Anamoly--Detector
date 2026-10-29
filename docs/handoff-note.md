@@ -35,8 +35,8 @@ See `README.md` for the architecture and `docs/demo-runbook.md` for how to run a
    most valuable extension.
 3. **Consistency of definitions.** An "error" is `log_level = 'ERROR'` in both the
    detector and the dashboard. Check that this matches what the sample app emits.
-4. **Incident summaries** (`app/detection/vertex_summary.py`). They are rule-based
-   templates; the Vertex AI path is written but unverified.
+4. **Incident summaries** (`app/detection/vertex_summary.py`). Gemini writes them under `detector-sa`,
+   with a rule-based template as a logged fallback. Each incident records `summary_source`.
 5. **Sample app realism** (`app/sample-app/main.py`). Random latency spikes are
    injected, which causes occasional one-off alerts; decide whether that is the
    behaviour you want for demos.
@@ -55,17 +55,18 @@ See `README.md` for the architecture and `docs/demo-runbook.md` for how to run a
 ## Decisions and where they are recorded
 
 - ADR 001: Pub/Sub + Cloud Functions over GKE + Kafka
-- ADR 002: per-component service accounts deferred
+- ADR 002: per-component service accounts deferred (superseded by ADR 004)
+- ADR 004: Terraform-managed deployments and dedicated service accounts
 - ADR 003: detector reads BigQuery on a schedule instead of pulling Pub/Sub
 
 ## Known gaps and open items
 
 - Detection is global, not per service.
-- The Cloud Run services and both functions were created with `gcloud` and are not
-  yet in Terraform (the Scheduler job and runtime IAM grants are).
+- There is no CD pipeline: every deploy is a manual `terraform apply` from a clean,
+  current `main`.
 - Alert delivery is verified to the configured team address and to a personal email
   channel. The personal channel is attached with `gcloud` and ignored by Terraform.
-- Vertex AI summaries are unverified (generative-model access is not enabled).
+- Vertex AI summaries are live and were verified end to end on 2026-10-26; a failed call falls back to the template and fires the `VERTEX_FALLBACK` alert.
 - Worth checking: whether the dead-letter table keeps receiving invalid messages
   while the traffic generator runs (it was cleared once after a logging-sink flood
   in an earlier design).

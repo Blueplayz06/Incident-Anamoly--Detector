@@ -15,8 +15,8 @@ dashboard.
 3. Cloud Scheduler calls the detector (`anomaly-detector`, a Gen 2 HTTP Cloud
    Function) every minute. It reads per-minute stats from BigQuery and flags
    anomalies (see below).
-4. A confirmed anomaly is written to the `incidents` table with a rule-based
-   summary, and the function emits a structured `ANOMALY_DETECTED` log line.
+4. A confirmed anomaly is written to the `incidents` table with a Gemini-written
+   summary (rule-based fallback), and the function emits a structured `ANOMALY_DETECTED` log line.
 5. A log-based metric counts those lines; a Cloud Monitoring alert policy emails
    the notification channel.
 6. A Streamlit dashboard reads `app_logs` and `incidents` and overlays incidents
@@ -64,12 +64,12 @@ its state between runs). See ADR 003 in [`docs/adr.md`](docs/adr.md).
 ## Repo structure
 
 ```
-.github/workflows/    CI (Python tests + Terraform fmt/validate on every PR)
+.github/workflows/    CI (tests, Terraform fmt/validate) and Security (gitleaks, checkov)
 app/
   sample-app/         FastAPI sample app + traffic generator
   detection/          ingestion Cloud Function, shared modules (incident store,
-                      rule-based summaries), local-only prototype detector
-  detector-service/   deployed detector (main.py, deploy.sh, requirements.txt)
+                      summary generator), local-only prototype detector
+  detector-service/   deployed detector (main.py, requirements.txt; deploy.sh is retired)
   dashboard/          Streamlit dashboard (app.py, Dockerfile)
 docs/                 schema, ADRs, demo runbook, architecture diagram
 infra/terraform/      infrastructure as code
@@ -77,15 +77,19 @@ infra/terraform/      infrastructure as code
 
 ## Infrastructure
 
-**Terraform (`infra/terraform/`)**: BigQuery dataset and tables, Pub/Sub topics,
-subscriptions and dead-letter queue, log-based metrics, the email notification
-channel, the anomaly alert policy (`anomaly_alerting.tf`), and the detector's
-Cloud Scheduler job plus the IAM grants it needs (`detector_runtime.tf`). State is
-in a GCS bucket. Resources are pinned to `us-west1` by an org-level location policy.
+**Terraform (`infra/terraform/`)** manages the BigQuery dataset and tables, the log topic,
+the log-based metrics and alert policies (`anomaly_alerting.tf`, `failure_alerts.tf`), the
+email notification channel, four dedicated service accounts with scoped grants
+(`service_accounts.tf`), the `ingest-log` and `anomaly-detector` functions and their source
+bucket (`functions.tf`), the detector's Scheduler job (`detector_runtime.tf`) and the
+`sample-app` Cloud Run service (`sample_app.tf`). State is in a GCS bucket. Resources are
+pinned to `us-west1` by an org-level location policy.
 
-**Deployed with `gcloud` (not yet in Terraform):** the sample app (Cloud Run) and
-the `ingest-log` and `anomaly-detector` functions (`app/detector-service/deploy.sh`
-deploys the detector). This is a known gap, listed under limitations.
+Deploy code changes with `terraform apply` from a clean, current checkout of `main` (ADR 004).
+`app/detector-service/deploy.sh` is retired. Terraform ignores the sample app's container
+image, so rebuilding it with `gcloud run deploy --source` is not drift. The default compute
+service account still holds broad roles that predate this project; no runtime workload runs
+as it, but Cloud Build still does.
 
 The Cloud Logging sink from the first design was removed: it captured generic
 Cloud Run request logs and flooded the dead-letter table with millions of rows,
@@ -138,17 +142,20 @@ the script, and troubleshooting.
 
 ## Incident summaries
 
-`app/detection/vertex_summary.py` generates summaries with a deterministic,
-rule-based generator, which is the primary path. A Vertex AI (Gemini) path exists
-behind `USE_LIVE_VERTEX_AI=true` but is not verified (generative-model access is
-not enabled on this project); on any failure it falls back to the rule-based text.
+`app/detection/vertex_summary.py` writes summaries with Gemini on Vertex AI. The detector
+runs with `USE_LIVE_VERTEX_AI=true`, `VERTEX_MODEL=gemini-2.5-flash` and
+`VERTEX_AI_REGION=us-west1` (set in `functions.tf`), and `detector-sa` holds
+`roles/aiplatform.user`. If the call fails or returns nothing, a rule-based template
+is used and a `VERTEX_FALLBACK` warning is logged and alerted on. Each incident records
+its `summary_source` (`vertex:<model>`, `rule_based` or `rule_based_fallback`).
+Verified end to end on 2026-10-26.
 
 ## Security notes
 
-A repo-wide check found no committed secrets. Per-component service accounts are
-deliberately deferred; the functions currently run as the default compute service
-account (see [ADR 002](docs/adr.md#adr-002-deferred--per-component-service-accounts)).
-`deploy.sh` and some docs contain project-specific identifiers, so review them
+A repo-wide check found no committed secrets. Each runtime has its own service account (see
+[ADR 004](docs/adr.md#adr-004-terraform-managed-deployments-and-dedicated-service-accounts)). The default compute service
+account still holds broad roles, but no runtime workload uses it.
+Some docs and Terraform files contain project-specific identifiers, so review them
 before making the repository public.
 
 ## Results
@@ -165,10 +172,10 @@ failed to do.
   service is failing.
 - Latency is noisy: the sample app injects random spikes, so thresholds are a
   trade-off between sensitivity and false alerts.
-- The Cloud Run services and the two functions are deployed with `gcloud`, not Terraform
+- There is no CD pipeline: code and infrastructure change only through a manual `terraform apply` from a clean, current `main` (ADR 004).
   (the Scheduler job and runtime IAM are in Terraform).
-- Incident summaries are rule-based; the Vertex AI path is unverified.
-- Per-component service accounts are deferred (ADR 002).
+- Summaries come from Gemini; if the call fails the rule-based template is used and the `VERTEX_FALLBACK` alert fires.
+- The default compute service account still holds broad roles (ADR 004); removal needs the project owner to approve it.
 - CI runs Terraform validate only (no live GCP calls).
 
 ## Local development
