@@ -30,19 +30,6 @@ resource "google_cloud_scheduler_job" "detector" {
   }
 }
 
-# Running queries needs jobs.create; bigquery.dataEditor alone does not include it.
-resource "google_project_iam_member" "detector_bigquery_job_user" {
-  project = var.project_id
-  role    = "roles/bigquery.jobUser"
-  member  = "serviceAccount:${local.compute_sa}"
-}
-
-resource "google_project_iam_member" "runtime_bigquery_data_editor" {
-  project = var.project_id
-  role    = "roles/bigquery.dataEditor"
-  member  = "serviceAccount:${local.compute_sa}"
-}
-
 # Scheduler -> detector, and Eventarc -> ingest-log, both authenticate as this account.
 resource "google_cloud_run_service_iam_member" "detector_invoker" {
   project  = var.project_id
