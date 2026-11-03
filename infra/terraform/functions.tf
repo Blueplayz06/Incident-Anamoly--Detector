@@ -2,6 +2,8 @@
 # there is no more copy-then-deploy step and a rebuild needs only `terraform apply`.
 
 resource "google_storage_bucket" "function_source" {
+  #checkov:skip=CKV_GCP_62:Holds reproducible build zips only, access logging not needed
+  #checkov:skip=CKV_GCP_78:Build zips are reproducible from the repo, versioning not needed
   name                        = "${var.project_id}-function-source"
   location                    = var.region
   uniform_bucket_level_access = true
@@ -37,6 +39,7 @@ resource "google_storage_bucket_object" "ingest_log" {
 }
 
 resource "google_cloudfunctions2_function" "ingest_log" {
+  #checkov:skip=CKV_GCP_124:Not publicly invokable, IAM-authenticated with no allUsers invokers
   name     = "ingest-log"
   location = var.region
 
@@ -106,6 +109,7 @@ resource "google_storage_bucket_object" "detector" {
 }
 
 resource "google_cloudfunctions2_function" "detector" {
+  #checkov:skip=CKV_GCP_124:Not publicly invokable, IAM-authenticated with no allUsers invokers
   name     = "anomaly-detector"
   location = var.region
 

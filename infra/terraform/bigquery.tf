@@ -1,6 +1,7 @@
 # --- BigQuery dataset ---
 
 resource "google_bigquery_dataset" "logs" {
+  #checkov:skip=CKV_GCP_81:Google-managed encryption accepted, CMEK adds KMS cost and key risk for a training project
   dataset_id  = "incident_logs"
   project     = var.project_id
   location    = var.region
@@ -13,9 +14,11 @@ resource "google_bigquery_dataset" "logs" {
 # Optional: user_id, error_type
 
 resource "google_bigquery_table" "logs" {
-  dataset_id = google_bigquery_dataset.logs.dataset_id
-  table_id   = "app_logs"
-  project    = var.project_id
+  #checkov:skip=CKV_GCP_80:Google-managed encryption accepted, CMEK adds KMS cost and key risk for a training project
+  deletion_protection = true
+  dataset_id          = google_bigquery_dataset.logs.dataset_id
+  table_id            = "app_logs"
+  project             = var.project_id
 
   schema = jsonencode([
     { name = "timestamp", type = "TIMESTAMP", mode = "REQUIRED" },
@@ -43,9 +46,11 @@ resource "google_bigquery_table" "logs" {
 # Matches the dead-letter handling principle from docs/schema.md.
 
 resource "google_bigquery_table" "logs_dead_letter" {
-  dataset_id = google_bigquery_dataset.logs.dataset_id
-  table_id   = "app_logs_dead_letter"
-  project    = var.project_id
+  #checkov:skip=CKV_GCP_80:Google-managed encryption accepted, CMEK adds KMS cost and key risk for a training project
+  deletion_protection = true
+  dataset_id          = google_bigquery_dataset.logs.dataset_id
+  table_id            = "app_logs_dead_letter"
+  project             = var.project_id
 
   schema = jsonencode([
     { name = "raw_payload", type = "STRING", mode = "REQUIRED", description = "Original unparsed log payload" },
@@ -64,9 +69,11 @@ resource "google_bigquery_table" "logs_dead_letter" {
 # to by anomaly_detector.py's handle_anomaly() function.
 
 resource "google_bigquery_table" "incidents" {
-  dataset_id = google_bigquery_dataset.logs.dataset_id
-  table_id   = "incidents"
-  project    = var.project_id
+  #checkov:skip=CKV_GCP_80:Google-managed encryption accepted, CMEK adds KMS cost and key risk for a training project
+  deletion_protection = true
+  dataset_id          = google_bigquery_dataset.logs.dataset_id
+  table_id            = "incidents"
+  project             = var.project_id
 
   schema = jsonencode([
     { name = "incident_id", type = "STRING", mode = "REQUIRED", description = "Unique ID for this incident" },

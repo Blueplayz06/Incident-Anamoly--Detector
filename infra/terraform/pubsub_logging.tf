@@ -4,6 +4,7 @@
 # (bigquery.tf), not to a Pub/Sub dead-letter topic.
 
 resource "google_pubsub_topic" "log_ingestion" {
+  #checkov:skip=CKV_GCP_83:Google-managed encryption accepted, CMEK adds KMS cost and key risk for a training project
   name    = "log-ingestion-topic"
   project = var.project_id
 
