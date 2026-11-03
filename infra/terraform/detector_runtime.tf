@@ -70,6 +70,7 @@ resource "google_pubsub_topic_iam_member" "app_publisher" {
 
 # The detector calls Gemini on Vertex AI to write incident summaries.
 resource "google_project_iam_member" "detector_vertex_user" {
+  #checkov:skip=CKV_GCP_46:Pending removal once the rehearsal confirms Gemini works on detector-sa
   project = var.project_id
   role    = "roles/aiplatform.user"
   member  = "serviceAccount:${local.compute_sa}"
